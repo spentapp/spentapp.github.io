@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 2,
+  "revision": 3,
   "features": {
     "sharedE2EEEnabled": true,
     "sharedCreateJoinEnabled": true,
@@ -12,7 +12,7 @@
     "savingsGoals": true,
     "historyImport": true,
     "excelExport": true,
-    "communityMerchantLearning": false
+    "communityMerchantLearning": true
   },
   "announcement": {
     "id": "ios27_wallet_shortcut_update_app_v1",
