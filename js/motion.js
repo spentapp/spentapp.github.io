@@ -142,25 +142,67 @@ if (/Android/i.test(navigator.userAgent)) document.documentElement.classList.add
   (function () {
     var hero = document.querySelector('.hero'), stage = hero && hero.querySelector('.stage'), card = stage && stage.querySelector('.city-card');
     if (!card) return;
-    var look = { x: 0, y: 0 }, spin = 0;
+    // The page adds the live city's iframe only after this has run: the hero is moved once into its holder
+    // below, and moving an iframe reloads it.
+    function heroSet() { window.__heroSet = true; try { dispatchEvent(new Event('spent:hero-set')); } catch (err) {} }
+    // First visits: the live city (a big file) is often still loading while the visitor scrolls through
+    // the hero, so the turn played on the picture and was lost. Now nothing is sent to the city until it is
+    // live; if the turn was (partly) missed, the city plays one full turn when it is live and on screen.
+    var look = { x: 0, y: 0 }, spin = 0, extra = { v: 0 }, live = false, missed = false, owed = false, catchup = null;
+    function cityWin() { var f = card.querySelector('iframe'); try { return f && f.contentWindow && f.contentWindow.setCityLook ? f.contentWindow : null; } catch (err) { return null; } }
     function push() {
-      var f = card.querySelector('iframe');
-      try { if (f && f.contentWindow.setCityLook) f.contentWindow.setCityLook(look.x + spin, look.y); } catch (err) {}
+      if (!live) return;
+      var w = cityWin(); if (!w) return;
+      try { w.setCityLook(look.x + spin + extra.v, look.y); } catch (err) {}
     }
+    function progressed(p) { spin = p * Math.PI * 2; if (!live && p > 0.02) missed = true; push(); }
+    function heroOnScreen() { var r = stage.getBoundingClientRect(); return r.bottom > innerHeight * 0.15 && r.top < innerHeight * 0.85; }
+    function playTurn() {                       // one smooth full circle from wherever the city is facing now
+      owed = false; if (catchup) catchup.kill();
+      catchup = gsap.to(extra, { v: extra.v + Math.PI * 2, duration: 2.6, ease: 'power2.inOut', onUpdate: push, onComplete: function () { catchup = null; } });
+    }
+    function onLive() {
+      if (live) return; live = true;
+      if (missed) {
+        extra.v = -spin;                        // start facing the way the picture faces, so the swap does not jump
+        push();
+        if (heroOnScreen()) playTurn(); else owed = true;
+      } else push();
+    }
+    if (window.__cityLive) onLive(); else addEventListener('spent:city-live', onLive);
+    addEventListener('scroll', function () { if (owed && live && heroOnScreen()) playTurn(); }, { passive: true });
     var small = matchMedia('(max-width:900px)').matches;
     var copy = hero.querySelectorAll('.intro, .cta'); // wrappers; the entrance animates their children, not them
     if (matchMedia('(max-width:600px)').matches) {
       // phones: nothing is held or overlaid; the island just turns inside its own canvas while it passes the screen
-      ScrollTrigger.create({ trigger: stage, start: 'top bottom', end: 'bottom top', onUpdate: function (s) { spin = s.progress * Math.PI * 2; push(); } });
+      ScrollTrigger.create({ trigger: stage, start: 'top bottom', end: 'bottom top', onUpdate: function (s) { progressed(s.progress); } });
       // the floating Download pill stays away while the page's own App Store button is on screen
       var badge = hero.querySelector('.cta');
       if (badge) ScrollTrigger.create({ trigger: badge, start: 'top bottom', end: 'bottom top', onToggle: function (s) { root.classList.toggle('at-top', s.isActive); } });
     } else {
-      var tl = gsap.timeline({ scrollTrigger: { trigger: hero, start: 'top top', end: small ? '+=70%' : '+=110%', pin: true, scrub: 0.6,
-        onUpdate: function (s) { spin = s.progress * Math.PI * 2; push(); } } });
+      // The hero is held with CSS sticky, not a GSAP pin. A pin takes the hero out of its spacer and puts it back on
+      // every refresh (page load, late images and fonts, resize), and moving an iframe reloads it: on a first visit
+      // the live city restarted again and again, so the turn played on the picture or on an empty frame.
+      var hold = document.createElement('div'), room = document.createElement('div');
+      hold.className = 'hero-hold'; room.className = 'hero-room'; room.setAttribute('aria-hidden', 'true');
+      hero.parentNode.insertBefore(hold, hero); hold.appendChild(hero); hold.appendChild(room);
+      hero.style.position = 'sticky'; hero.style.top = '0';
+      var share = small ? 0.7 : 1.1;           // same hold length as the old pin (+=70% / +=110% of the window)
+      function holdPx() { return Math.round(innerHeight * share); }
+      function sizeRoom() {
+        // in the page's own flow the next section tucks under the hero's bottom; the old pin did not, so add that back
+        hero.style.position = '';
+        var tuck = Math.max(0, Math.round(hero.getBoundingClientRect().bottom - room.getBoundingClientRect().top));
+        hero.style.position = 'sticky';
+        room.style.height = (holdPx() + tuck) + 'px';
+      }
+      sizeRoom(); ScrollTrigger.addEventListener('refreshInit', sizeRoom);
+      var tl = gsap.timeline({ scrollTrigger: { trigger: hold, start: 'top top', end: function () { return '+=' + holdPx(); }, scrub: 0.6,
+        onUpdate: function (s) { progressed(s.progress); } } });
       tl.to(stage, { scale: small ? 1.08 : 1.22, yPercent: small ? -8 : -20, ease: 'none' }, 0)
         .to(copy, { y: small ? -30 : -70, opacity: 0.12, ease: 'none' }, 0);
     }
+    heroSet();
 
     if (!matchMedia('(hover:hover) and (pointer:fine)').matches) return;
     setTimeout(function () {
@@ -238,7 +280,7 @@ if (/Android/i.test(navigator.userAgent)) document.documentElement.classList.add
   var lives = {}, src = null, srcP = null, booted = false, inView = false, queue = [], busy = false;
   var state = { f: 0 }, shownIdx = 0, chIdx = -1;
 
-  function loadSrc() { return srcP || (srcP = fetch('/city/diorama.html').then(function (r) { return r.text(); }).then(function (t) { src = t; return t; })); }
+  function loadSrc() { return srcP || (srcP = fetch(document.querySelector('.hero .city-card iframe') ? document.querySelector('.hero .city-card iframe').getAttribute('src') : '/city/diorama.html').then(function (r) { return r.text(); }).then(function (t) { src = t; return t; })); }
   function htmlFor(k) {
     var inj = '<script>' + (FLAG[k] ? 'window.' + FLAG[k] + '=true;' : '') + 'window._initialPowerMode="' + (small ? 'economy' : 'normal') + '";<\/script>';
     return src.replace('<body>', '<body>' + inj);
