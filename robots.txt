@@ -4,5 +4,9 @@
 
 User-agent: *
 Allow: /
+Disallow: /config/
+Disallow: /tools/
+Disallow: /city/
+Disallow: /ocean/
 
 Sitemap: https://spentapp.github.io/sitemap.xml
